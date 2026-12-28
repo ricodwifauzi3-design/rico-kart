@@ -1,4 +1,7 @@
 import * as THREE from "three";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { RACERS_CFG, ROAD_HALF, SAMPLES, TOTAL_LAPS } from "./config.js";
 import { SoundEngine } from "./audio.js";
 import { buildTrack } from "./track.js";
@@ -17,6 +20,18 @@ const scene = new THREE.Scene();
 const pmrem = new THREE.PMREMGenerator(renderer);
 const camera = new THREE.PerspectiveCamera(64, window.innerWidth / window.innerHeight, 0.4, 1800);
 
+// Post-processing: Bloom untuk pendaran neon, boost flame, dan item box
+const composer = new EffectComposer(renderer);
+const renderPass = new RenderPass(scene, camera);
+const bloomPass = new UnrealBloomPass(
+  new THREE.Vector2(window.innerWidth, window.innerHeight),
+  0.65, // strength
+  0.45, // radius
+  0.78  // threshold
+);
+composer.addPass(renderPass);
+composer.addPass(bloomPass);
+
 scene.add(new THREE.HemisphereLight("#fed7aa", "#0f172a", 1.1));
 const sun = new THREE.DirectionalLight("#fff1d6", 2.2);
 sun.castShadow = true;
@@ -24,6 +39,11 @@ sun.shadow.mapSize.set(2048, 2048);
 sun.shadow.camera.left = -360; sun.shadow.camera.right = 360;
 sun.shadow.camera.top = 360; sun.shadow.camera.bottom = -360;
 scene.add(sun);
+
+// Dynamic PointLights di sekitar kart pemain (underglow + head/boost rim)
+const kartUnderLight = new THREE.PointLight("#22d3ee", 14, 42, 1.6);
+const kartBoostLight = new THREE.PointLight("#ec4899", 0, 55, 1.5);
+scene.add(kartUnderLight, kartBoostLight);
 
 const worldGroup = new THREE.Group();
 scene.add(worldGroup);
@@ -38,6 +58,28 @@ const bananaGeo = new THREE.ConeGeometry(1.4, 2.6, 6);
 const bananaMat = new THREE.MeshStandardMaterial({ color: "#facc15", roughness: 0.35 });
 const sparkGeo = new THREE.SphereGeometry(0.55, 6, 6);
 
+function applyMapLightingPreset(mapKey) {
+  if (mapKey === "neon") {
+    bloomPass.strength = 0.72;
+    bloomPass.threshold = 0.72;
+    bloomPass.radius = 0.5;
+    kartUnderLight.color.set("#22d3ee");
+    kartUnderLight.intensity = 16;
+  } else if (mapKey === "canyon") {
+    bloomPass.strength = 0.36;
+    bloomPass.threshold = 0.86;
+    bloomPass.radius = 0.35;
+    kartUnderLight.color.set("#fb923c");
+    kartUnderLight.intensity = 10;
+  } else {
+    bloomPass.strength = 0.25;
+    bloomPass.threshold = 0.9;
+    bloomPass.radius = 0.3;
+    kartUnderLight.color.set("#7dd3fc");
+    kartUnderLight.intensity = 8;
+  }
+}
+
 function spawnSpark(x, y, z, color) {
   const m = new THREE.Mesh(sparkGeo, new THREE.MeshBasicMaterial({ color }));
   m.position.set(x, y, z);
@@ -48,6 +90,7 @@ function spawnSpark(x, y, z, color) {
 function initRace(mapKey = currentMapKey) {
   currentMapKey = mapKey;
   trackData = buildTrack(mapKey, worldGroup, scene, pmrem, sun);
+  applyMapLightingPreset(mapKey);
 
   racers.forEach((r) => scene.remove(r.view.group));
   bananas.forEach((b) => scene.remove(b.mesh));
@@ -289,6 +332,27 @@ function animate() {
 
   const p = racers[0];
   sfx.setEngineSpeed(p.speed, p.boost > 0);
+
+  // Update dynamic point lights around player kart
+  kartUnderLight.position.set(p.x, p.y + 2.4, p.z);
+  if (p.star > 0) {
+    kartBoostLight.color.setHSL((raceTime * 1.4) % 1, 1, 0.58);
+    kartBoostLight.intensity = 28;
+  } else if (p.boost > 0) {
+    kartBoostLight.color.set("#38bdf8");
+    kartBoostLight.intensity = 24;
+  } else if (p.drifting) {
+    kartBoostLight.color.set(p.driftCharge >= 2.0 ? "#f97316" : "#ec4899");
+    kartBoostLight.intensity = 15;
+  } else {
+    kartBoostLight.intensity = 0;
+  }
+  kartBoostLight.position.set(
+    p.x + Math.sin(p.heading) * 5.2,
+    p.y + 2.2,
+    p.z + Math.cos(p.heading) * 5.2
+  );
+
   const shake = p.boost > 0 ? (Math.random() - 0.5) * 0.45 : 0;
   const camDist = 16.5 + (p.boost > 0 ? 2.6 : 0);
   const desiredCam = new THREE.Vector3(p.x + Math.sin(p.heading) * camDist + shake, p.y + 7.6 + shake, p.z + Math.cos(p.heading) * camDist);
@@ -306,13 +370,17 @@ function animate() {
   document.getElementById("boostFill").style.width = `${Math.min(100, (p.driftCharge / 2.2) * 100 || (p.boost > 0 ? 100 : 0))}%`;
 
   drawMinimap();
-  renderer.render(scene, camera);
+  composer.render();
 }
 
 window.addEventListener("resize", () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  camera.aspect = w / h;
   camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setSize(w, h);
+  composer.setSize(w, h);
+  bloomPass.setSize(w, h);
 });
 document.getElementById("soundBtn").addEventListener("click", (e) => {
   e.target.textContent = sfx.toggle() ? "🔊 SFX" : "🔇 Mute";
