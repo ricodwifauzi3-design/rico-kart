@@ -4,8 +4,10 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 const loader = new GLTFLoader();
 let cachedGlbScene = null;
 let glbChecked = false;
+const USE_EXTERNAL_KART_GLB = false; // ubah ke true kalau assets/kart.glb sudah di-upload
 
 export function tryLoadExternalKartGlb(onReady) {
+  if (!USE_EXTERNAL_KART_GLB) return;
   if (glbChecked) {
     if (cachedGlbScene) onReady(cachedGlbScene);
     return;
